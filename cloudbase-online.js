@@ -1,16 +1,20 @@
 /* ============================================================
- * 修仙放置游戏 · 腾讯云 CloudBase（云函数中转版）
+ * 修仙放置游戏 · 腾讯云 CloudBase（HTTP 网关 + 云函数版）
  * ------------------------------------------------------------
- * 前端不再直连数据库：所有读写统一走云函数 gameServer
- *   app.callFunction({ name: 'gameServer', data: {...} })
+ * 前端不加载任何 CloudBase SDK，统一用原生 fetch 调用 HTTP 网关：
+ *   POST {CLOUDBASE_CONFIG.apiUrl}
+ *   Content-Type: application/json
+ *   body: { action, collection, data?, condition?, orderBy?, limit? }
+ * 网关 → 云函数 gameServer → 云数据库
  *
- * 前端与云函数约定的参数（建议 cloud function 支持以下 action）：
- *   get    : { action:'get',    collection, where?, orderBy?:{field,direction}, limit? }
+ * 云函数侧约定（event.body 为 JSON 字符串）：
+ *   get    : { action:'get',    collection, condition?, orderBy?:{field,direction}, limit? }
  *   add    : { action:'add',    collection, data }
- *   update : { action:'update', collection, where, data }
- *   delete : { action:'delete', collection, where }
- *   count  : { action:'count',  collection, where? }
- * 云函数返回统一为：{ success: true, data: ... } / { success: false, message: '...' }
+ *   update : { action:'update', collection, condition, data }
+ *   delete : { action:'delete', collection, condition }
+ *   count  : { action:'count',  collection, condition? }
+ * 返回：{ statusCode:200, headers:{'Content-Type':'application/json'},
+ *         body: JSON.stringify({ success:true, data }) }
  *
  * 对外 API（window.XIUXIAN_ONLINE）保持不变：
  *   init / upload / forceUpload / fetchTop / fetchMyRank / publishWorldEvent /
@@ -18,9 +22,9 @@
  *   setAccountName / getAccountName / getPlayerId / getNickname / getStatus / isEnabled
  *
  * 设计要点：
- *  ① 保留匿名登录（callFunction 需要登录态）
- *  ② 匿名登录不可用时不再直连数据库，而是用一次 get 云函数探测可用性
- *  ③ 上传节流 60s，失败静默，不阻塞本地存档
+ *  ① 不再匿名登录，免鉴权网关直接调用
+ *  ② 请求超时 12s（AbortController），失败静默，不阻塞本地存档
+ *  ③ 上传节流 60s，突破/飞升/启动/刷新时强制上传
  *  ④ 所有云端返回都做结构容错（数组 / {list} / {data} / {items} / 单文档）
  * ============================================================ */
 (function (global) {
@@ -30,11 +34,9 @@
   var COL_RANK = 'Leaderboard';
   var COL_EVENT = 'WorldEvents';
   var COL_USERS = 'Users';
-  var CLOUD_FN = 'gameServer';
 
-  var app = null;
   var enabled = false, online = true;
-  var authMode = 'none';          // 'anonymous' | 'open'(探测可用) | 'none'
+  var authMode = 'none';          // 'http'（网关） | 'none'
   var readyPromise = null;
   var pendingState = null;
 
@@ -75,26 +77,78 @@
   }
 
   // ============================================================
-  // 云函数调用层
+  // HTTP 调用层（不再使用任何 CloudBase SDK）
+  // ------------------------------------------------------------
+  // 所有请求：POST <apiUrl>
+  //   headers: { 'Content-Type': 'application/json' }
+  //   body   : { action, collection, data?, condition?, orderBy?, limit? }
+  // 兼容：同时携带 where/condition 两个键，云函数任取其一即可
+  // 返回统一为 { success, data, message }
   // ============================================================
-  // 底层调用（不做 ensureReady，避免 init 内部递归）
+  function apiUrl() {
+    return String((typeof CLOUDBASE_CONFIG !== 'undefined' && CLOUDBASE_CONFIG.apiUrl) || '').trim();
+  }
+
+  function buildBody(p) {
+    var body = { action: p.action, collection: p.collection };
+    if (p.where) { body.condition = p.where; body.where = p.where; }
+    if (p.id !== undefined) body.id = p.id;
+    if (p.orderBy) body.orderBy = p.orderBy;
+    if (p.limit !== undefined) body.limit = p.limit;
+    if (p.data !== undefined) body.data = p.data;
+    return body;
+  }
+
+  // 底层请求：不等待 init，供 init 探测复用
   function rawCall(payload) {
-    if (!app) return Promise.resolve({ success: false, message: '云函数未初始化' });
-    return app.callFunction({ name: CLOUD_FN, data: payload }).then(function (res) {
-      var r = res && res.result;
-      if (r && typeof r === 'object') {
-        if (typeof r.success === 'boolean') return r;   // 约定格式
-        return { success: true, data: r };               // 容错：直接返回数据
+    var url = apiUrl();
+    if (!url) return Promise.resolve({ success: false, message: '未配置 API 地址', _httpOk: false });
+
+    var timeout = (CLOUDBASE_CONFIG && CLOUDBASE_CONFIG.timeout) || 12000;
+    var ctrl = null, timer = null;
+    var opts = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildBody(payload))
+    };
+    try {
+      if (typeof AbortController !== 'undefined') {
+        ctrl = new AbortController();
+        opts.signal = ctrl.signal;
+        timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeout);
       }
-      return { success: false, message: '云函数返回为空' };
+    } catch (e) {}
+
+    return fetch(url, opts).then(function (res) {
+      if (timer) clearTimeout(timer);
+      return res.text().then(function (text) {
+        var json = null;
+        try { json = text ? JSON.parse(text) : null; } catch (e) {}
+        if (!res.ok) {
+          return {
+            success: false,
+            message: (json && (json.message || json.msg)) || ('HTTP ' + res.status),
+            _httpOk: true
+          };
+        }
+        if (json && typeof json === 'object') {
+          if (typeof json.success === 'boolean') {
+            json._httpOk = true;
+            return json;                      // 约定格式 { success, data }
+          }
+          return { success: true, data: json, _httpOk: true };
+        }
+        return { success: false, message: '响应不是合法 JSON', _httpOk: true };
+      });
     }).catch(function (err) {
-      var m = (err && (err.message || err.errMsg || err.code)) || '云函数调用失败';
-      console.warn('[CloudBase] callFunction 失败:', m, '(SDK ' + sdkVersion() + ')');
-      return { success: false, message: m };
+      if (timer) clearTimeout(timer);
+      var m = (err && (err.name === 'AbortError' ? '请求超时' : err.message)) || '网络请求失败';
+      console.warn('[CloudBase] fetch 失败:', m);
+      return { success: false, message: m, _httpOk: false };
     });
   }
 
-  // 对外统一入口：等待登录就绪后调用云函数
+  // 对外统一入口：等待 init 探测结束后再请求
   function callCloud(payload) {
     return ensureReady().then(function () {
       if (!enabled) return { success: false, message: '云端未连接' };
@@ -128,129 +182,48 @@
   }
 
   // ============================================================
-  // 初始化（CloudBase JS SDK v3）
+  // 初始化（HTTP 网关版）
   // ------------------------------------------------------------
-  // v3 写法：
-  //   const app  = cloudbase.init({ env, region })
-  //   const auth = app.auth({ persistence: 'local' })
-  //   await auth.signInAnonymously({})        // 返回 { data, error }
-  //   await app.callFunction({ name, data })  // 返回 { result }
-  // 注意：v1 的 auth.anonymousAuthProvider().signIn() 在 v3 中已废弃，
-  //       仅作为旧 SDK 的兜底分支保留。
+  // 不再 cloudbase.init / 匿名登录，只探测一次 API 是否可达
+  //  · 请求成功（哪怕业务 success:false）→ enabled = true
+  //  · 网络/跨域失败 → 降级单机，登录页会提示云端不可用
   // ============================================================
-  var authInstance = null;
-
-  function sdkVersion() {
-    try {
-      if (typeof cloudbase !== 'undefined' && cloudbase.version) return cloudbase.version;
-      if (app && app.version) return app.version;
-    } catch (e) {}
-    return 'unknown';
-  }
-
-  // 统一处理匿名登录返回：v3 是 { data, error }，v1 是 resolve/reject
-  function normalizeAuthResult(ret, apiName) {
-    return Promise.resolve(ret).then(function (res) {
-      if (res && res.error) {
-        var msg = (res.error && (res.error.message || res.error.code)) || '匿名登录失败';
-        throw new Error(msg);
-      }
-      return res;
-    }, function (err) {
-      throw new Error((apiName || '匿名登录') + ' 失败：' +
-        ((err && (err.message || err.errMsg || err.code)) || '未知错误'));
-    });
-  }
-
-  // 匿名登录：优先 v3 API，失败/缺失才回退 v1
-  function signInAnonymously() {
-    var auth;
-    try {
-      auth = app.auth({ persistence: 'local' });
-    } catch (e) {
-      return Promise.reject(new Error('获取 auth 实例失败：' + (e && e.message)));
-    }
-    if (!auth) return Promise.reject(new Error('SDK 未返回 auth 实例'));
-    authInstance = auth;
-
-    if (typeof auth.signInAnonymously === 'function') {
-      return normalizeAuthResult(auth.signInAnonymously({}), 'signInAnonymously');
-    }
-    if (typeof auth.anonymousAuthProvider === 'function') {
-      // 旧 SDK（<=1.x）兜底
-      return normalizeAuthResult(auth.anonymousAuthProvider().signIn(), 'anonymousAuthProvider');
-    }
-    return Promise.reject(new Error('当前 SDK 版本不支持匿名登录，请升级到 3.x'));
-  }
-
   function init() {
     if (readyPromise) return readyPromise;
     if (typeof CLOUDBASE_ENABLED === 'undefined' || CLOUDBASE_ENABLED !== true) {
       return Promise.resolve(getStatus());
     }
-    if (typeof cloudbase === 'undefined') {
-      console.warn('[CloudBase] SDK 未加载 → 降级单机');
+    if (!apiUrl()) {
+      console.warn('[CloudBase] 未配置 apiUrl → 降级单机');
       return Promise.resolve(getStatus());
     }
-    if (!CLOUDBASE_CONFIG || !CLOUDBASE_CONFIG.envId || String(CLOUDBASE_CONFIG.envId).indexOf('YOUR_') === 0) {
-      console.warn('[CloudBase] 环境 ID 未填写 → 降级单机');
+    if (typeof fetch === 'undefined') {
+      console.warn('[CloudBase] 浏览器不支持 fetch → 降级单机');
       return Promise.resolve(getStatus());
     }
-    try {
-      var initCfg = {
-        env: CLOUDBASE_CONFIG.envId,
-        timeout: CLOUDBASE_CONFIG.timeout || 15000
-      };
-      // PostgreSQL 版环境必须走正确地域，未配置时用云开发默认的上海
-      if (CLOUDBASE_CONFIG.region) initCfg.region = CLOUDBASE_CONFIG.region;
 
-      app = cloudbase.init(initCfg);   // 不再 app.database()，读写全走云函数
-      console.log('[CloudBase] SDK 版本 =', sdkVersion(), '· env =', initCfg.env,
-        '· region =', initCfg.region || '(default)');
-
-      readyPromise = signInAnonymously().then(function () {
+    readyPromise = rawCall({ action: 'get', collection: COL_RANK, limit: 1 }).then(function (r) {
+      if (r && r._httpOk) {
         enabled = true;
-        authMode = 'anonymous';
-        console.log('[CloudBase] 匿名登录成功 · 走云函数 gameServer · playerId=', getPlayerId());
-        return getStatus();
-      }).catch(function (err) {
-        var msg = (err && (err.message || err)) || '匿名登录失败';
-        console.warn('[CloudBase] 匿名登录失败:', msg, '/ SDK 版本:', sdkVersion());
-        if (String(msg).indexOf('SDK_UPGRADE_REQUIRED') >= 0) {
-          console.warn('[CloudBase] 环境要求更高版本 SDK，请确认 index.html 引用的是 3.x');
-        }
-        // 兜底：用一次 get 云函数探测是否可用
-        return probeCloud().then(function (ok) {
-          if (ok) {
-            enabled = true;
-            authMode = 'open';
-            console.warn('[CloudBase] 匿名登录不可用，但云函数可调用 → 已启用');
-          } else {
-            console.warn('[CloudBase] 云函数不可调用，请开启匿名登录或检查 gameServer');
-          }
-          return getStatus();
-        });
-      }).then(function (st) {
-        if (enabled && pendingState) {
-          var s = pendingState; pendingState = null; upload(s, true);
-        }
-        return st;
-      });
-      return readyPromise;
-    } catch (e) {
-      console.warn('[CloudBase] 初始化失败 → 降级单机:', e && e.message);
-      return Promise.resolve(getStatus());
-    }
+        authMode = 'http';
+        console.log('[CloudBase] HTTP 网关已连通 · ' + apiUrl() +
+          ' · playerId=' + getPlayerId());
+        if (!resOk(r)) console.warn('[CloudBase] 探测返回:', r && r.message);
+      } else {
+        console.warn('[CloudBase] HTTP 网关不可达:', (r && r.message) ||
+          '请检查 apiUrl / 跨域 / 云函数 HTTP 触发配置');
+      }
+      return getStatus();
+    }).then(function (st) {
+      if (enabled && pendingState) {
+        var s = pendingState; pendingState = null; upload(s, true);
+      }
+      return st;
+    });
+    return readyPromise;
   }
 
   function ensureReady() { return readyPromise || init(); }
-
-  function probeCloud() {
-    if (!app) return Promise.resolve(false);
-    return rawCall({ action: 'get', collection: COL_RANK, limit: 1 })
-      .then(function (r) { return resOk(r); })
-      .catch(function () { return false; });
-  }
 
   // ============================================================
   // 排行榜上传
@@ -635,7 +608,7 @@
   MOD.getNickname = getNickname;
   MOD.getStatus = getStatus;
   MOD.isEnabled = isEnabled;
-  MOD.getSdkVersion = sdkVersion;
+  MOD.getApiUrl = apiUrl;
 
   global.XIUXIAN_ONLINE = MOD;
 })(typeof window !== 'undefined' ? window : this);

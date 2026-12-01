@@ -4634,9 +4634,9 @@
       if (status.enabled) {
         els.leaderboardStatus.innerHTML = '🔗 CloudBase 已连接 · 本机 <code>' + (status.playerId || '').slice(0, 8) +
           '</code>… · 上次上传 ' + (status.lastUploadAgoSec >= 0 ? status.lastUploadAgoSec + 's 前' : '尚未上传') +
-          (status.authMode === 'open' ? '<br>⚠️ 匿名登录未开启，当前经云函数 gameServer 中转访问（建议开启匿名登录更稳定）' : '');
+          (status.authMode === 'http' ? '<br>已通过 HTTP 网关（免鉴权）直连云函数 gameServer' : '');
       } else {
-        els.leaderboardStatus.innerHTML = '⚠️ 未启用联网 · 打开 <b>cloudbase-config.js</b>，填入【环境 ID】并把 <code>CLOUDBASE_ENABLED</code> 改为 <code>true</code>（还需在控制台开启匿名登录）';
+        els.leaderboardStatus.innerHTML = '⚠️ 未启用联网 · 打开 <b>cloudbase-config.js</b>，确认 <code>apiUrl</code> 正确并把 <code>CLOUDBASE_ENABLED</code> 改为 <code>true</code>';
       }
     }
     if (els.leaderboardNickInput && typeof XIUXIAN_ONLINE !== 'undefined') {
@@ -4679,7 +4679,7 @@
     if (!box) return;
     box.innerHTML = '<div class="leaderboard-loading">⏳ 拉取中……</div>';
     if (typeof XIUXIAN_ONLINE === 'undefined' || !XIUXIAN_ONLINE.isEnabled()) {
-      box.innerHTML = '<div class="leaderboard-empty">联网未启用。请在 <b>cloudbase-config.js</b> 中填入 CloudBase 环境 ID 并开启 <code>CLOUDBASE_ENABLED</code>（控制台需开通匿名登录）。</div>';
+      box.innerHTML = '<div class="leaderboard-empty">联网未启用。请在 <b>cloudbase-config.js</b> 中填写正确的 <code>apiUrl</code> 并开启 <code>CLOUDBASE_ENABLED</code>。</div>';
       if (els.leaderboardMine) { els.leaderboardMine.hidden = true; els.leaderboardMine.style.display = 'none'; }
       return;
     }
@@ -4916,7 +4916,7 @@
       ensureSectState();       // 宗门任务 / 兑换记录初始化
       render();
 
-      // 联网初始化（CloudBase 匿名登录异步；登录用户已初始化过则直接复用）
+      // 联网初始化（HTTP 网关探测，异步；失败则静默降级单机）
       if (typeof XIUXIAN_ONLINE !== 'undefined') {
         try { state._cachedCombatPower = computeCombatPower(); } catch (e) {}
         var _onlineReady = function () {

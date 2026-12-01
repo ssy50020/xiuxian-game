@@ -1,34 +1,27 @@
 /* ============================================================
- * 修仙放置游戏 · 腾讯云 CloudBase 联网配置
+ * 修仙放置游戏 · 腾讯云 CloudBase 联网配置（HTTP 网关版）
  * ------------------------------------------------------------
- * 当前方案：CloudBase JS SDK v3 + 云函数 gameServer 中转
- *  · 前端不直连数据库（PostgreSQL 版环境无 Web 安全域名配置，跨域会被拦）
- *  · 所有读写都走 app.callFunction({ name:'gameServer' })
- *  · SDK 由 index.html 引入：
- *      https://static.cloudbase.net/cloudbase-js-sdk/3.11.2/cloudbase.full.js
+ * 方案：前端 fetch → HTTP 网关（免鉴权）→ 云函数 gameServer → 数据库
+ *  · 不加载任何 CloudBase SDK，不再匿名登录，不再 app.callFunction
+ *  · 请求：POST apiUrl，body = { action, collection, data, condition, limit }
  *
- * 【控制台需要确认的 3 件事】
- *  1. 环境 →「身份验证 / 登录授权」→ 开启「匿名登录」
- *     （v3 的调用方式：auth.signInAnonymously({})）
- *  2. 云函数 gameServer 已部署，且函数权限允许 Web 端调用
- *     （若用「安全规则」，至少允许未登录用户调用该函数）
- *  3. 云函数中使用的数据库集合（Users / Leaderboard / WorldEvents）已存在
+ * 【腾讯云控制台需要确认】
+ *  1. 云函数 gameServer 已部署，且已配置 HTTP 访问服务（HTTP 网关）
+ *  2. 网关路径为 /api，鉴权方式：免鉴权，跨域：已开启
+ *  3. 云函数代码需按「HTTP 格式」返回（见 cloudfunctions/gameServer/index.js）
  *
- * 【gameServer 入参约定】
- *  { action, collection, where?, orderBy?:{field,direction}, limit?, data? }
- *    get / add / update / delete / count
- *  返回：{ success: true, data } / { success: false, message }
- *
- * 【地域说明】
- *  上海环境填 "ap-shanghai"（云开发默认）；
- *  若是广州/北京环境，必须改成对应地域，否则 PG 版环境会鉴权失败。
+ * 若换了网关地址，只改下面的 apiUrl 即可
  * ============================================================ */
 
 // 关闭 = 纯本地单机；打开 = 联网排行榜 + 全服播报
 var CLOUDBASE_ENABLED = true;
 
 var CLOUDBASE_CONFIG = {
-  envId: "xiuxian-d3gppf99af518eec5",
-  region: "ap-shanghai",   // 上海；广州改 ap-guangzhou，北京改 ap-beijing
-  timeout: 15000
+  // HTTP 网关完整地址（云开发 → 云函数 → HTTP 访问服务）
+  apiUrl: "https://xiuxian-d3gppf99af518eec5-1547253934.ap-shanghai.app.tcloudbase.com/api",
+  // 单次请求超时（毫秒）
+  timeout: 12000,
+
+  // 以下仅作备注，前端已不再使用 SDK，无需填写
+  envId: "xiuxian-d3gppf99af518eec5"
 };
