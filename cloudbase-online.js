@@ -3,7 +3,7 @@
  * ------------------------------------------------------------
  * 前端不加载任何 CloudBase SDK，统一用原生 fetch 调用 HTTP 网关：
  *   POST {CLOUDBASE_CONFIG.apiUrl}
- *   Content-Type: application/json
+ *   Content-Type: text/plain   （故意不用 application/json，避免触发 CORS 预检）
  *   body: { action, collection, data?, condition?, orderBy?, limit? }
  * 网关 → 云函数 gameServer → 云数据库
  *
@@ -80,7 +80,7 @@
   // HTTP 调用层（不再使用任何 CloudBase SDK）
   // ------------------------------------------------------------
   // 所有请求：POST <apiUrl>
-  //   headers: { 'Content-Type': 'application/json' }
+  //   headers: { 'Content-Type': 'text/plain' }   // 避开 CORS 预检（免费网关不支持 OPTIONS）
   //   body   : { action, collection, data?, condition?, orderBy?, limit? }
   // 兼容：同时携带 where/condition 两个键，云函数任取其一即可
   // 返回统一为 { success, data, message }
@@ -108,7 +108,7 @@
     var ctrl = null, timer = null;
     var opts = {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'text/plain' },
       body: JSON.stringify(buildBody(payload))
     };
     try {

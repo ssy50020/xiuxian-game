@@ -3,7 +3,7 @@
  * ------------------------------------------------------------
  * 网关配置：路径 /api，免鉴权，已开启跨域
  * 前端调用：POST https://xxx.tcloudbase.com/api
- *   headers: { "Content-Type": "application/json" }
+ *   headers: { "Content-Type": "text/plain" }   (前端故意不用 application/json，避开 CORS 预检)
  *   body   : { action, collection, data?, condition?, orderBy?, limit? }
  *
  * 本文件做了两件事：
