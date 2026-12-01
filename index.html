@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <!-- 兼容补丁：部分打包产物（如 CloudBase SDK v3）在浏览器中会访问 Node 的 global，
+       必须在任何外部脚本之前执行，否则会报 "global is not defined" -->
+  <script>
+    (function () {
+      if (typeof window === 'undefined') return;
+      if (typeof window.global === 'undefined') window.global = window;
+      if (typeof window.globalThis === 'undefined') window.globalThis = window;
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F4EB">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="放置修仙">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%23F7F4EB' rx='12'/><text x='50%25' y='68%25' text-anchor='middle' font-size='44' font-family='serif' font-weight='700' fill='%232C2C2C'>仙</text></svg>" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'><rect width='180' height='180' fill='%23F7F4EB' rx='40'/><circle cx='90' cy='90' r='56' fill='none' stroke='%238EAF9D' stroke-width='6'/><text x='50%25' y='60%25' text-anchor='middle' font-size='90' font-family='serif' font-weight='700' fill='%232C2C2C'>仙</text></svg>">
+  <title>放置修仙</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body class="auth-locked">
+  <!-- ======== 登录 / 注册（未登录时遮住整个游戏）======== -->
+  <div class="auth-overlay" id="authOverlay">
+    <div class="auth-card">
+      <div class="auth-emblem">仙</div>
+      <h1 class="auth-title" id="authTitle">修仙问道</h1>
+      <p class="auth-sub">道号入册，方可踏入仙途</p>
+
+      <div class="auth-field">
+        <label for="authAccount">道号</label>
+        <input id="authAccount" type="text" maxlength="12" placeholder="2 ~ 12 个字" autocomplete="username" />
+      </div>
+      <div class="auth-field">
+        <label for="authPassword">暗号</label>
+        <input id="authPassword" type="password" maxlength="32" placeholder="4 ~ 32 位" autocomplete="current-password" />
+      </div>
+
+      <div class="auth-msg" id="authMsg"></div>
+
+      <div class="auth-actions">
+        <button class="auth-btn auth-btn--primary" id="authLoginBtn" type="button">登入仙界</button>
+        <button class="auth-btn" id="authRegisterBtn" type="button">初入仙途（注册）</button>
+      </div>
+
+      <div class="auth-foot">初入仙途即创建道号 · 请牢记道号与暗号</div>
+      <button class="auth-guest" id="authGuestBtn" type="button" hidden>免登录测试</button>
+    </div>
+  </div>
+
+  <!-- 全局仙气粒子（CSS 纯动画，零开销） -->
+  <div class="celestial-particles" aria-hidden="true"></div>
+
+  <main class="app">
+    <!-- ======== 顶部精简状态栏（悬浮固定）======== -->
+    <header class="top-bar">
+      <div class="top-bar-inner">
+        <div class="top-realm" id="topRealmBadge">
+          <span class="top-realm-label">境界</span>
+          <span class="top-realm-name" id="realm">炼气</span>
+        </div>
+        <div class="top-cult-block">
+          <div class="top-cult-row">
+            <span class="top-cult-label">修为</span>
+            <span class="top-cult-val" id="cultivation">0</span>
+          </div>
+          <div class="top-cult-bar-bg">
+            <div class="top-cult-bar-fill" id="topCultBarFill" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="top-stat top-stat--stones">
+          <span class="top-stat-label">灵石</span>
+          <span class="top-stat-val" id="stones">0</span>
+        </div>
+        <div class="top-stat top-stat--daoworld">
+          <span class="top-stat-label">道心</span>
+          <span class="top-stat-val" id="daoHeart">0</span>
+          <span class="top-stat-polarity" id="daoPolarity">—</span>
+        </div>
+        <div class="top-soul" id="soulBadge" style="display:none" title="仙魂点">
+          <span class="soul-ico">✦</span><span id="soulCount">0</span>
+        </div>
+        <button id="overviewBtn" class="top-stat top-stat--overview" type="button" title="数据概览">
+          <span class="top-stat-label">概览</span>
+          <span class="top-stat-val">📊</span>
+        </button>
+        <button id="leaderboardBtn" class="top-stat top-stat--leaderboard" type="button" title="全服排行榜">
+          <span class="top-stat-label">排行</span>
+          <span class="top-stat-val">🏆</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ======== 全服播报滚动条（CloudBase 联网时显示）======== -->
+    <div class="world-ticker" id="worldTicker" hidden>
+      <span class="world-ticker-icon">📢</span>
+      <div class="world-ticker-viewport">
+        <div class="world-ticker-text" id="worldTickerText">全服播报加载中…</div>
+      </div>
+    </div>
+
+    <!-- ======== 内容区（5 个 page 容器，每次只显示一个）======== -->
+    <section class="pages-wrap">
+
+      <!-- page-idle：挂机 -->
+      <section class="page page-idle is-active" data-page="idle" role="region" aria-label="挂机">
+        <div class="ascension-strip" aria-label="飞升">
+          <span class="asc-count" id="ascensionCountTag"></span>
+          <button class="ascension-btn" id="ascensionBtn" type="button" hidden>飞升</button>
+        </div>
+
+        <section class="breakthrough-card" aria-label="突破">
+          <div class="breakthrough-info">
+            <div class="breakthrough-head">
+              <span class="breakthrough-path" id="breakthroughPath">炼气 → 筑基</span>
+              <span class="rate-tag" id="rateTag">成功率 90%</span>
+            </div>
+            <p class="breakthrough-hint" id="breakthroughHint">修为 0 / 100 · 收益 ×1</p>
+          </div>
+          <button class="breakthrough-btn" id="breakthroughBtn" type="button" disabled>突破</button>
+        </section>
+
+        <section class="action-card" aria-label="修行方式">
+          <h2 class="section-title">修行方式</h2>
+          <div class="action-grid" id="actionGrid">
+            <button class="action-btn is-active" type="button" data-action="meditate">
+              <span class="action-name">打坐</span>
+              <span class="action-gain">+2 修为/秒</span>
+            </button>
+            <button class="action-btn" type="button" data-action="gather">
+              <span class="action-name">采药</span>
+              <span class="action-gain">+1 灵石/秒</span>
+            </button>
+            <button class="action-btn" type="button" data-action="train">
+              <span class="action-name">历练</span>
+              <span class="action-gain">+1 修为 +0.5 灵石/秒</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="log-card" aria-label="修行日志">
+          <h2 class="section-title">修行日志</h2>
+          <ul class="log-list" id="logList"></ul>
+        </section>
+
+        <section class="section-card" aria-label="灵兽">
+          <h2 class="section-title">灵兽</h2>
+          <div class="beast-list" id="beastList"></div>
+        </section>
+
+        <section class="section-card" aria-label="法宝">
+          <h2 class="section-title">法宝 <span class="shop-hint" id="equipCountTag" aria-label="已装备数">0/3</span></h2>
+          <p class="tab-hint">最多装备 3 件法宝，点击穿脱 · 已装备可卸下。战力 <span id="treasureCombatPower" class="tab-hint--warm">0</span></p>
+          <div class="equip-slots" id="equipSlots">
+            <div class="equip-slot empty" data-slot="0">未装备</div>
+            <div class="equip-slot empty" data-slot="1">未装备</div>
+            <div class="equip-slot empty" data-slot="2">未装备</div>
+          </div>
+          <div class="treasure-grid" id="treasureList"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
+            <p class="tab-hint">背包 <span id="invCount">0</span>/<span id="invMax">24</span></p>
+            <button class="modal-btn" id="refineOpenBtn" type="button" style="padding:4px 10px;font-size:11px;border-radius:10px;">⚒ 法宝淬炼</button>
+          </div>
+        </section>
+
+        <section class="section-card" aria-label="成就">
+          <h2 class="section-title">成就 <span class="ach-badge" id="achBadge">0</span></h2>
+          <p class="tab-hint">已达成 <span id="achCount">0</span>/<span id="achTotal">0</span></p>
+          <ul class="ach-list" id="achList"></ul>
+        </section>
+
+        <section class="section-card" aria-label="天赋">
+          <h2 class="section-title">天赋</h2>
+          <p class="tab-hint">累计仙魂 ✦ <span id="soulHint">0</span> · 解锁后跨轮回永久生效。</p>
+          <ul class="ach-list" id="talentList"></ul>
+        </section>
+      </section>
+
+      <!-- page-secret：秘境 -->
+      <section class="page page-secret" data-page="secret" role="region" aria-label="秘境" hidden>
+        <p class="tab-hint">
+          青云秘境 · 每次消耗 <span class="tab-hint--warm" id="secretCost">50</span> 灵石，
+          耗时 <span class="tab-hint--warm" id="secretDuration">8</span> 秒。
+          秘境妖兽按 tier 掉落法宝/内丹/残卷，<span class="tab-hint--warm">逆命模式下必掉残卷</span>。
+        </p>
+
+        <div class="secret-panel">
+          <div class="secret-progress">
+            <div class="secret-progress-bg">
+              <div class="secret-progress-fill" id="secretProgressFill" style="width: 0%"></div>
+            </div>
+            <div class="secret-progress-label" id="secretProgressLabel">准备探索…</div>
+          </div>
+          <button class="secret-btn" id="secretBtn" type="button">探索秘境</button>
+          <div class="secret-last" id="secretLast" style="display:none"></div>
+        </div>
+      </section>
+
+      <!-- page-garden：福地（灵田 + 丹炉炼器） -->
+      <section class="page page-garden" data-page="garden" role="region" aria-label="福地" hidden>
+        <section class="section-card" aria-label="灵田福地">
+          <h2 class="section-title">灵田福地</h2>
+          <p class="tab-hint">灵田 4 块 · 离线期间也会正常生长。收获灵草可用于丹炉炼制。</p>
+          <div class="garden-grid" id="gardenGrid"></div>
+
+          <div class="modal modal--garden" id="gardenModal" aria-hidden="true">
+            <div class="modal-mask" data-close="true"></div>
+            <div class="modal-card garden-modal-card" role="dialog" aria-modal="true" aria-labelledby="gardenModalTitle">
+              <h3 class="garden-modal-title" id="gardenModalTitle">选择灵草</h3>
+              <div class="garden-herb-list" id="gardenHerbList"></div>
+              <button class="modal-btn is-ghost" id="gardenCancel" type="button" data-close="true">取消</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="section-card" aria-label="丹炉">
+          <h2 class="section-title">丹炉炼器</h2>
+          <p class="tab-hint">消耗福地灵草 + 秘境妖兽内丹，合成高级丹药与法宝。每次炼制失败增加熟练度，成功率随之提升。</p>
+
+          <div class="craft-prof-block">
+            <div class="craft-prof-label">
+              <span>🔥 炼器熟练度</span>
+              <span class="craft-prof-val" id="craftProfVal">0</span>
+            </div>
+            <div class="craft-prof-bg">
+              <div class="craft-prof-fill" id="craftProfFill" style="width: 0%"></div>
+            </div>
+            <div class="craft-prof-rate">当前最大成功率：<span class="tab-hint--warm" id="craftMaxRate">95%</span></div>
+          </div>
+
+          <div class="craft-active" id="craftActive" hidden>
+            <div class="craft-active-head">
+              <span id="craftActiveName">—</span>
+              <span class="craft-active-remain" id="craftActiveRemain">—</span>
+            </div>
+            <div class="craft-progress-bg">
+              <div class="craft-progress-fill" id="craftProgressFill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <h3 class="craft-section-title">📦 材料库存</h3>
+          <div class="material-grid" id="materialGrid"></div>
+
+          <h3 class="craft-section-title">📜 配方</h3>
+          <div class="recipe-list" id="recipeList"></div>
+        </section>
+      </section>
+
+      <!-- page-shop：商行（功法 + 丹药坊） -->
+      <section class="page page-shop" data-page="shop" role="region" aria-label="商行" hidden>
+        <section class="technique-card" aria-label="功法">
+          <h2 class="section-title">功法 & 神识</h2>
+          <div class="technique-info-bar" id="techniqueInfoBar">
+            <span>🧠 神识：<b id="shenliUsed">0</b> / <b id="shenliMax">10</b></span>
+            <span class="sep">·</span>
+            <span>已学会：<b id="ownedTechniqueCount">0</b></span>
+            <button class="modal-btn is-ghost technique-wash-btn" id="washTechniquesBtn" type="button">♻️ 洗点（返还60%）</button>
+          </div>
+          <p class="tab-hint" id="techniqueWarnHint">功法需先在下方购买 · 已装备功法占用神识 · 神识不足需去镇妖塔/悟道茶提升</p>
+          <div class="technique-grid" id="techniqueGrid"></div>
+        </section>
+
+        <section class="shop-card" aria-label="丹药坊">
+          <h2 class="section-title">丹药坊 <span class="shop-hint" id="breakthroughBuffs"></span></h2>
+          <div class="shop-grid" id="shopGrid">
+            <button class="pill-btn" type="button" data-pill="pill_juqi">
+              <span class="pill-name">聚气丹</span>
+              <span class="pill-desc">+200修为</span>
+              <span class="pill-price">100 灵石</span>
+            </button>
+            <button class="pill-btn" type="button" data-pill="pill_pojing">
+              <span class="pill-name">破境丹</span>
+              <span class="pill-desc">下次 +20%</span>
+              <span class="pill-price">300 灵石</span>
+            </button>
+            <button class="pill-btn" type="button" data-pill="pill_huxin">
+              <span class="pill-name">护心丹</span>
+              <span class="pill-desc">失败不扣</span>
+              <span class="pill-price">500 灵石</span>
+            </button>
+          </div>
+        </section>
+      </section>
+
+      <!-- page-fate：机缘（NPC + 真相残卷） -->
+      <section class="page page-fate" data-page="fate" role="region" aria-label="机缘" hidden>
+        <section class="section-card" aria-label="仙缘">
+          <h2 class="section-title">仙缘奇遇</h2>
+          <p class="tab-hint">历练与秘境偶遇三位奇女子，好感度 50 解锁专属剧情 · 100 可结为道侣。</p>
+          <div class="spouse-banner" id="spouseBanner" hidden></div>
+          <div class="npc-list" id="npcList"></div>
+
+          <div class="modal modal--npc" id="npcModal" aria-hidden="true">
+            <div class="modal-mask" data-close="true"></div>
+            <div class="modal-card npc-modal-card" role="dialog" aria-modal="true">
+              <div class="npc-modal-head" id="npcModalHead"></div>
+              <p class="npc-modal-text" id="npcModalText"></p>
+              <div class="npc-modal-affection" id="npcModalAffection"></div>
+              <div class="npc-modal-actions" id="npcModalActions"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section-card" aria-label="上古残卷">
+          <h2 class="section-title">✦ 上古残卷</h2>
+          <p class="tab-hint tab-hint--truth">
+            散落的真相碎片 · 每集齐一卷可读一段被抹去的历史，并获得 <span class="tab-hint--warm">永久属性加成</span>。<br>
+            <em class="tab-hint--truth-em">集齐四卷后，飞升时将揭示修仙界最大的秘密。</em>
+          </p>
+
+          <div class="endgame-flag-banner" id="endgameFlagBanner" hidden></div>
+          <div class="rebel-panel" id="rebelPanel" hidden>
+            <div class="rebel-title">⚔ 逆天之路进行中</div>
+            <div class="rebel-row">
+              <span>逆命之力</span>
+              <div class="progress"><div class="progress-fill rebel-power-fill" id="rebelPowerFill"></div></div>
+              <span id="rebelPowerVal">0 / 100</span>
+            </div>
+            <p class="tab-hint tab-hint--truth-sm">突破 +20，秘境胜 boss +15。满 100 且集齐四卷，可逆天飞升。</p>
+          </div>
+          <div class="volume-list" id="volumeList"></div>
+        </section>
+      </section>
+
+      <!-- page-sect：宗门 -->
+      <section class="page page-sect" data-page="sect" role="region" aria-label="宗门" hidden>
+        <section class="section-card" id="sectJoinCard">
+          <h2 class="section-title">选择宗门</h2>
+          <p class="tab-hint">道友初入江湖，宗门选择将影响你未来的仙途方向（道心加成）。</p>
+          <div class="sect-join-grid" id="sectJoinGrid"></div>
+        </section>
+
+        <div class="sect-card" id="sectJoinedCard" hidden>
+          <div class="sect-head">
+            <div class="sect-info">
+              <div class="sect-emoji" id="sectEmoji">☯</div>
+              <div class="sect-name-wrap">
+                <div class="sect-name" id="sectName">太虚宗</div>
+                <div class="sect-tagline" id="sectTagline">玄门正宗 · 正道魁首</div>
+              </div>
+            </div>
+            <div class="sect-rank-badge" id="sectRankBadge">外门弟子</div>
+          </div>
+          <p class="tab-hint">
+            累计贡献 <span class="tab-hint--warm" id="sectContribTotal">0</span> ·
+            可用贡献 <span class="tab-hint--warm" id="sectContribAvail">0</span>
+          </p>
+          <div class="sect-rank-progress">
+            <div class="progress"><div class="progress-fill sect-rank-fill" id="sectRankFill" style="width:0%"></div></div>
+            <div class="sect-rank-text" id="sectRankText">外门弟子 · 0 / 50</div>
+          </div>
+        </div>
+
+        <section class="section-card" id="sectTaskCard" hidden>
+          <h2 class="section-title">宗门日常 <span class="shop-hint" id="sectDailyRefreshHint"></span></h2>
+          <div class="sect-task-list" id="sectTaskList"></div>
+        </section>
+
+        <section class="section-card" id="sectShopCard" hidden>
+          <h2 class="section-title">宗门商店</h2>
+          <div class="sect-shop-grid" id="sectShopGrid"></div>
+        </section>
+
+        <section class="section-card" id="sectFateCard">
+          <h2 class="section-title">仙缘机缘</h2>
+          <p class="tab-hint">仙缘奇遇、上古残卷、终局抉择，藏于仙途深处。</p>
+          <button class="modal-btn modal-btn--primary" id="sectFateEntry" type="button">
+            ✦ 踏入机缘之地
+          </button>
+        </section>
+      </section>
+
+      <!-- page-tower：镇妖塔 -->
+      <section class="page page-tower" data-page="tower" role="region" aria-label="镇妖塔" hidden>
+        <div class="tower-page-card">
+          <div class="tower-page-head">
+            <span class="tower-page-emoji">🏯</span>
+            <div>
+              <div class="tower-page-title">镇妖塔</div>
+              <div class="tower-page-sub" id="towerPageSub">已通关 0 层 · 首通奖励丰厚</div>
+            </div>
+          </div>
+          <p class="tab-hint">
+            战力对比制 · 每通一层奖励灵石修为，精英层掉强化石，100 层得神器。
+            每日可扫荡一次已通关层。
+          </p>
+          <button class="modal-btn modal-btn--primary" id="towerPageEnter" type="button">⚔ 进入镇妖塔</button>
+        </div>
+      </section>
+
+      <footer class="footer-inline">每 10 秒自动保存</footer>
+    </section>
+
+    <!-- ======== 全局唯一底部导航栏（safe-area-inset-bottom 适配）======== -->
+    <nav class="bottom-nav" role="tablist" aria-label="主菜单">
+      <button class="bn-btn is-active" type="button" data-page="idle" role="tab" aria-selected="true">
+        <span class="bn-icon">☯</span>
+        <span class="bn-label">挂机</span>
+      </button>
+      <button class="bn-btn" type="button" data-page="secret" role="tab" aria-selected="false">
+        <span class="bn-icon">⛰</span>
+        <span class="bn-label">秘境</span>
+      </button>
+      <button class="bn-btn" type="button" data-page="sect" role="tab" aria-selected="false">
+        <span class="bn-icon">🏯</span>
+        <span class="bn-label">宗门</span>
+      </button>
+      <button class="bn-btn" type="button" data-page="tower" role="tab" aria-selected="false">
+        <span class="bn-icon">🏮</span>
+        <span class="bn-label">镇妖塔</span>
+      </button>
+      <button class="bn-btn" type="button" data-page="garden" role="tab" aria-selected="false">
+        <span class="bn-icon">🏡</span>
+        <span class="bn-label">福地</span>
+      </button>
+      <button class="bn-btn" type="button" data-page="shop" role="tab" aria-selected="false">
+        <span class="bn-icon">⚖</span>
+        <span class="bn-label">商行</span>
+      </button>
+    </nav>
+  </main>
+
+  <!-- Toast 通知容器（不阻挡操作） -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <!-- 主线剧情弹窗（开场 / 突破后） -->
+  <div class="modal modal--story" id="storyModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card story-card" role="dialog" aria-modal="true" aria-labelledby="storyTitle">
+      <button class="story-close-x" id="storyCloseX" type="button" aria-label="关闭剧情">×</button>
+      <h2 class="story-title" id="storyTitle">仙途·序</h2>
+      <div class="story-body" id="storyBody"></div>
+      <button class="modal-btn story-continue" id="storyContinue" type="button">踏上仙途</button>
+    </div>
+  </div>
+
+  <!-- 天劫小游戏弹窗（金丹及以上突破触发） -->
+  <div class="modal modal--tribulation" id="tribulationModal" aria-hidden="true">
+    <div class="tribulation-sky" id="tribulationSky"></div>
+    <div class="modal-mask tribulation-mask" data-close="true"></div>
+    <div class="modal-card tribulation-card" role="dialog" aria-modal="true" aria-labelledby="tribTitle">
+      <div class="trib-header">
+        <div class="trib-icon">⚡</div>
+        <h2 class="modal-title" id="tribTitle">天劫降临</h2>
+        <div class="trib-countdown" id="tribCountdown">10</div>
+      </div>
+
+      <p class="trib-hint" id="tribHint">运转灵力以抵挡雷劫——点越快，护盾越厚！</p>
+
+      <div class="trib-shield">
+        <div class="trib-shield-label">灵气护盾</div>
+        <div class="trib-shield-bar">
+          <div class="trib-shield-fill" id="tribShieldFill"></div>
+          <div class="trib-shield-text" id="tribShieldText">100 / 100</div>
+        </div>
+      </div>
+
+      <div class="trib-target">目标境界：<b id="tribTargetRealm">金丹</b></div>
+      <button class="trib-charge-btn" id="tribChargeBtn" type="button">运转灵力 ⚡</button>
+      <p class="trib-guard-tag" id="tribGuardTag" hidden>🌸 护心丹护道中（首次雷劫免疫）</p>
+
+      <div class="trib-result" id="tribResult" hidden>
+        <div class="trib-result-icon" id="tribResultIcon"></div>
+        <div class="trib-result-text" id="tribResultText"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 离线收益弹窗 -->
+  <div class="modal" id="offlineModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="offlineTitle">
+      <div class="modal-icon">归</div>
+      <h2 class="modal-title" id="offlineTitle">道友归来</h2>
+      <p class="modal-text" id="offlineText"></p>
+      <button class="modal-btn" id="offlineClaim" type="button">领取收益</button>
+    </div>
+  </div>
+
+  <!-- 随机事件弹窗 -->
+  <div class="modal" id="eventModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="eventTitle">
+      <div class="modal-icon">缘</div>
+      <h2 class="modal-title" id="eventTitle">机缘降临</h2>
+      <p class="modal-text modal-text--wide" id="eventText"></p>
+      <div class="event-choices" id="eventChoices"></div>
+    </div>
+  </div>
+
+  <!-- 秘境战斗弹窗 -->
+  <div class="modal modal--battle" id="battleModal" aria-hidden="true">
+    <div class="modal-mask"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="battleTitle">
+      <div class="modal-icon battle-icon" id="battleIcon">⚔️</div>
+      <h2 class="modal-title" id="battleTitle">妖兽遭遇</h2>
+      <div class="battle-header">
+        <span class="battle-you">你的战力：<b id="battleYouPower">0</b></span>
+        <span class="battle-vs">VS</span>
+        <span class="battle-mon" id="battleMonName">幽冥狼</span>
+        <span class="battle-tier" id="battleMonTier">普通</span>
+        <span class="battle-mon-power">战力：<b id="battleMonPower">0</b></span>
+      </div>
+      <div class="battle-log" id="battleLog" aria-live="polite"></div>
+      <button class="modal-btn" id="battleClose" type="button" disabled>继续探索</button>
+    </div>
+  </div>
+
+  <!-- 突破结果弹窗（复用既有） -->
+  <div class="modal" id="breakthroughModal" data-result="success" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalText">
+      <div class="modal-icon" id="modalIcon">成</div>
+      <h2 class="modal-title" id="modalTitle">突破成功</h2>
+      <p class="modal-text" id="modalText"></p>
+      <button class="modal-btn" id="modalClose" type="button">继续修行</button>
+    </div>
+  </div>
+
+  <!-- 飞升确认弹窗 -->
+  <div class="modal" id="ascensionModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="ascTitle">
+      <div class="modal-icon">✦</div>
+      <h2 class="modal-title" id="ascTitle">飞升·转生</h2>
+      <div class="asc-summary">
+        <div>累计飞升 <span class="asc-meta" id="ascensionCountLabel">0</span> 次，本次可获仙魂：</div>
+        <div class="asc-big" id="ascensionSouls">✦ 0</div>
+      </div>
+      <div class="asc-endgame" id="ascEndgameChoice" hidden>
+        <p class="asc-endgame-text">
+          <strong>四卷残卷已然读尽。</strong><br>
+          你终于看清了修仙界的全貌。<br>
+          这一次，你有两种选择——
+        </p>
+      </div>
+      <p class="modal-text asc-text-normal" id="ascTextNormal">飞升后当前轮回清零（修为、灵石、境界、灵兽），转世入
+        <span class="asc-meta" id="ascensionInitialRealm">炼气</span>境，初始修为
+        <span class="asc-meta" id="ascensionInitialCult">0</span>、灵石
+        <span class="asc-meta" id="ascensionInitialStones">0</span>。<br>
+        <em class="asc-warn">仙魂点与天赋将跨轮回永久保留。</em>
+      </p>
+      <div class="modal-actions asc-actions" id="ascActionsNormal">
+        <button class="modal-btn is-ghost" id="ascensionClose" type="button" data-close="true">再想想</button>
+        <button class="modal-btn" id="ascensionConfirm" type="button">飞升</button>
+      </div>
+      <div class="modal-actions asc-actions asc-actions--endgame" id="ascActionsEndgame" hidden>
+        <button class="modal-btn is-ghost" id="ascensionClose2" type="button" data-close="true">再想想</button>
+        <button class="modal-btn is-danger" id="ascensionRebel" type="button">逆天而行</button>
+        <button class="modal-btn" id="ascensionSubmit" type="button">顺从天道 · 飞升</button>
+      </div>
+      <div class="modal-actions asc-actions asc-actions--rebel-final" id="ascActionsRebelFinal" hidden>
+        <p class="asc-rebel-final-text">逆命之力已满，四卷残卷齐备——<br>天道的枷锁，该由你亲手打破。</p>
+        <button class="modal-btn is-danger asc-rebel-final-btn" id="ascensionRebelFinal" type="button">⚔ 逆天飞升</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 残卷故事阅读弹窗 -->
+  <div class="modal" id="volumeModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card volume-story-card" role="dialog" aria-modal="true">
+      <div class="volume-story-head">
+        <span class="volume-story-emoji" id="volStoryEmoji">📘</span>
+        <h2 class="modal-title" id="volStoryTitle">上古残卷·天</h2>
+      </div>
+      <div class="volume-story-body" id="volStoryBody"></div>
+      <div class="volume-story-buff" id="volStoryBuff"></div>
+      <div class="modal-actions">
+        <button class="modal-btn" id="volStoryClose" type="button">刻入道心</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 镇妖塔弹窗 -->
+  <div class="modal" id="towerModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="towerTitle">
+      <div class="modal-icon">塔</div>
+      <h2 class="modal-title" id="towerTitle">镇妖塔</h2>
+      <div class="tower-modal-body">
+        <div class="tower-modal-row">
+          <div class="tower-modal-label">当前战力</div>
+          <div class="tower-modal-val" id="towerMyPower">0</div>
+        </div>
+        <div class="tower-modal-row">
+          <div class="tower-modal-label">已通关层数</div>
+          <div class="tower-modal-val" id="towerClearedCount">0</div>
+        </div>
+        <div class="tower-modal-actions">
+          <button class="modal-btn modal-btn--secondary" id="towerSweepBtn" type="button">一键扫荡已通关层</button>
+        </div>
+        <div class="tower-modal-row tower-modal-row--divider">
+          <div class="tower-modal-label">当前挑战</div>
+          <div class="tower-modal-val" id="towerNextFloor">第 1 层</div>
+        </div>
+        <div class="tower-monster-preview">
+          <div class="tower-monster-emoji" id="towerMonsterEmoji">🐺</div>
+          <div class="tower-monster-info">
+            <div class="tower-monster-name" id="towerMonsterName">灵狐</div>
+            <div class="tower-monster-power">战力 <span id="towerMonsterPower">0</span></div>
+          </div>
+        </div>
+        <div class="tower-floor-grid" id="towerFloorGrid"></div>
+        <div class="modal-actions">
+          <button class="modal-btn modal-btn--primary" id="towerChallengeBtn" type="button">⚔ 挑战此层</button>
+        </div>
+        <div class="tower-modal-result" id="towerResult" hidden></div>
+        <div class="modal-actions">
+          <button class="modal-btn" id="towerClose" type="button">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 法宝强化/洗练 弹窗 -->
+  <div class="modal" id="refineModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="refineTitle">
+      <div class="modal-icon">炼</div>
+      <h2 class="modal-title" id="refineTitle">法宝淬炼</h2>
+
+      <!-- 装备槽选择 -->
+      <div class="refine-section-title">选择法宝</div>
+      <div class="refine-treasure-list" id="refineTreasureList"></div>
+
+      <!-- 选中法宝详情 -->
+      <div class="refine-detail" id="refineDetail" hidden>
+        <div class="refine-section-title">词条</div>
+        <div id="refineEntryList"></div>
+
+        <div class="refine-section-title">强化</div>
+        <div class="refine-grade-panel">
+          <div class="refine-grade-row"><span>强化等级</span><span id="refineGradeText">+0 / +10</span></div>
+          <div class="refine-grade-prog"><div class="refine-grade-prog-fill" id="refineGradeFill" style="width:0%"></div></div>
+          <div class="refine-grade-row"><span>当前战力</span><span id="refineCurCombat">0</span></div>
+          <div class="refine-grade-row"><span>强化后战力</span><span id="refineNextCombat">0</span></div>
+          <div class="refine-grade-row"><span>成功率</span><span id="refineSuccessRate">100%</span></div>
+          <div class="refine-grade-row"><span>灵石</span><span id="refineStonesCost">0</span></div>
+          <div class="refine-grade-row"><span>强化石</span><span id="refineReinforceCost">0</span></div>
+          <div class="refine-grade-row" id="refineDropRow" hidden><span>下一级可能掉级</span><span style="color:#C22E2E">⚠ +7 以上失败掉 1 级</span></div>
+          <div class="refine-grade-row"><span>护心符</span>
+            <label style="display:flex;align-items:center;gap:6px;">
+              <input type="checkbox" id="refineUseGuardTalisman"> 使用护心符防掉级（消耗护心符 × <span id="refineGuardCost">0</span>）
+            </label>
+          </div>
+          <div class="refine-btns-row">
+            <button class="refine-btn" id="refineBtn" type="button">⚒ 强化</button>
+            <button class="refine-btn is-wash" id="washBtn" type="button">✦ 洗练词条</button>
+          </div>
+        </div>
+        <div class="refine-result-row" id="refineResultRow" hidden></div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="modal-btn" id="refineClose" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 飞升结局弹窗（因果轮回）-->
+  <div class="modal ending-modal" id="endingModal" aria-hidden="true">
+    <div class="modal-mask" style="background:rgba(166,123,79,0.35)"></div>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h2 class="ending-title" id="endingTitle">飞升结局</h2>
+      <div class="ending-story" id="endingStory"></div>
+      <div class="ending-actions">
+        <button class="ending-btn" id="endingContinue" type="button">进入下一世</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 转生开局弹窗（因果轮回）-->
+  <div class="modal ending-modal" id="rebirthModal" aria-hidden="true">
+    <div class="modal-mask" style="background:rgba(166,123,79,0.35)"></div>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h2 class="ending-title" id="rebirthTitle">转生开局</h2>
+      <div style="text-align:center;margin-bottom:6px;">
+        <span class="ending-identity" id="rebirthIdentity"></span>
+      </div>
+      <div class="ending-story" id="rebirthStory"></div>
+      <div class="ending-actions">
+        <button class="ending-btn" id="rebirthContinue" type="button">开始修炼</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 每日签到弹窗 ======== -->
+  <div class="modal" id="signinModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card signin-card" role="dialog" aria-modal="true" aria-labelledby="signinTitle">
+      <div class="modal-icon">签</div>
+      <h2 class="modal-title" id="signinTitle">每日签到</h2>
+      <div class="signin-streak-row">
+        <span class="signin-streak-label">连续签到</span>
+        <span class="signin-streak-val" id="signinStreakVal">第 1 天</span>
+      </div>
+      <div class="signin-week-grid" id="signinWeekGrid"></div>
+      <div class="signin-reward-row">
+        <div class="signin-reward-item">
+          <div class="signin-reward-icon">💎</div>
+          <div class="signin-reward-info">
+            <div class="signin-reward-name">灵石</div>
+            <div class="signin-reward-val" id="signinStones">+600</div>
+          </div>
+        </div>
+        <div class="signin-reward-item">
+          <div class="signin-reward-icon">🎟</div>
+          <div class="signin-reward-info">
+            <div class="signin-reward-name">秘境抽奖券</div>
+            <div class="signin-reward-val" id="signinTickets">+1</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn modal-btn--primary" id="signinClaimBtn" type="button">领取福利</button>
+        <button class="modal-btn is-ghost" id="signinCloseBtn" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 数据概览弹窗 ======== -->
+  <div class="modal" id="overviewModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card overview-card" role="dialog" aria-modal="true" aria-labelledby="overviewTitle">
+      <div class="modal-icon">总</div>
+      <h2 class="modal-title" id="overviewTitle">道友履历</h2>
+      <div class="overview-row">
+        <div class="overview-label">总战力</div>
+        <div class="overview-val" id="overviewPower">0</div>
+      </div>
+      <div class="overview-row">
+        <div class="overview-label">当前境界</div>
+        <div class="overview-val" id="overviewRealm">炼气</div>
+      </div>
+      <div class="overview-row">
+        <div class="overview-label">道心</div>
+        <div class="overview-val" id="overviewDao">0 · 中立</div>
+      </div>
+      <div class="overview-row">
+        <div class="overview-label">游戏时长</div>
+        <div class="overview-val" id="overviewPlaytime">0 小时</div>
+      </div>
+      <div class="overview-row">
+        <div class="overview-label">击败妖兽</div>
+        <div class="overview-val" id="overviewKills">0</div>
+      </div>
+      <div class="overview-row">
+        <div class="overview-label">飞升次数</div>
+        <div class="overview-val" id="overviewAscensions">0</div>
+      </div>
+      <div class="overview-row">
+        <div class="overview-label">镇妖塔最高层</div>
+        <div class="overview-val" id="overviewTower">0</div>
+      </div>
+      <div class="overview-row">
+        <div class="overview-label">已收集残卷</div>
+        <div class="overview-val" id="overviewFragments">0</div>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn" id="overviewClose" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 重伤恢复横幅（位于 top-bar 和 pages-wrap 之间，JS 控制显隐）-->
+  <div class="injury-banner" id="injuryBanner" hidden>
+    <div class="injury-banner-head">
+      <span>💥 重伤</span>
+      <span class="injury-banner-time" id="injuryTime">5:00</span>
+    </div>
+    <div style="font-size:11px;color:#9B2C2C;">道基破碎，请闭关打坐。打坐速率 ×3 加速恢复。</div>
+    <div class="injury-banner-progress"><div class="injury-banner-fill" id="injuryFill" style="width:0%"></div></div>
+  </div>
+
+  <!-- ======== 全服排行 & 播报 ======== -->
+  <div class="modal" id="leaderboardModal" aria-hidden="true">
+    <div class="modal-mask" data-close="true"></div>
+    <div class="modal-card leaderboard-card" role="dialog" aria-modal="true" aria-labelledby="leaderboardTitle">
+      <div class="modal-icon">榜</div>
+      <h2 class="modal-title" id="leaderboardTitle">🏆 全服排行</h2>
+
+      <div class="leaderboard-tabs" id="leaderboardTabs">
+        <button class="lb-tab is-active" type="button" data-lbtab="rank">战力榜</button>
+        <button class="lb-tab" type="button" data-lbtab="world">全服播报</button>
+      </div>
+
+      <div class="leaderboard-top-bar" id="leaderboardRankBar">
+        <label class="leaderboard-nickname-label">
+          昵称：
+          <input type="text" id="leaderboardNickInput" maxlength="16" placeholder="无名散修" />
+        </label>
+        <button class="leaderboard-save-nick" id="leaderboardSaveNick" type="button">保存</button>
+        <button class="leaderboard-refresh" id="leaderboardRefresh" type="button">刷新</button>
+      </div>
+      <div class="leaderboard-status" id="leaderboardStatus"></div>
+      <div class="leaderboard-mine" id="leaderboardMine" hidden></div>
+      <div class="leaderboard-list-wrap" id="leaderboardList">
+        <div class="leaderboard-empty">点击"刷新"拉取榜单（需要 CloudBase 联网）</div>
+      </div>
+
+      <div class="leaderboard-world-wrap" id="leaderboardWorldList" hidden>
+        <div class="leaderboard-empty">点击"刷新"拉取全服动态</div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="modal-btn is-ghost" id="leaderboardSwitch" type="button">切换道号</button>
+        <button class="modal-btn" id="leaderboardClose" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 腾讯云 CloudBase JS SDK（官方 CDN）-->
+  <!-- CloudBase JS SDK v3.11.2（官方 CDN，含 UMD 全量包） -->
+  <script src="https://static.cloudbase.net/cloudbase-js-sdk/3.11.2/cloudbase.full.js"></script>
+
+  <script src="./cloudbase-config.js"></script>
+  <script src="./cloudbase-online.js"></script>
+  <script src="./auth.js"></script>
+  <script src="./config.js"></script>
+  <script src="./main.js"></script>
+</body>
+</html>
