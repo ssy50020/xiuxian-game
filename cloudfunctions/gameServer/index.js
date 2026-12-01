@@ -16,10 +16,17 @@
  * 函数签名保持一致即可（入参 params，返回数据本体）。
  */
 
-const tcb = require('@cloudbase/node-sdk');
-
-const app = tcb.init({ env: tcb.SYMBOL_CURRENT_ENV });
-const db = app.database();
+// 延迟初始化：若 @cloudbase/node-sdk 缺失或初始化失败，不会在模块加载阶段崩溃，
+// 而是在 runAction 内抛出 → 被 main 的 try/catch 捕获 → 仍返回带 ACAO 的 respond。
+// 【PostgreSQL 环境】请把 runAction 换成你自己的 SQL 实现，无需调用 getDb。
+let _db = null;
+function getDb() {
+  if (_db) return _db;
+  const tcb = require('@cloudbase/node-sdk');
+  const app = tcb.init({ env: tcb.SYMBOL_CURRENT_ENV });
+  _db = app.database();
+  return _db;
+}
 
 // 只允许前端访问这三张表，避免开放接口被用来读写任意集合
 const ALLOWED_COLLECTIONS = ['Users', 'Leaderboard', 'WorldEvents'];
@@ -59,6 +66,7 @@ function parseParams(event) {
 async function runAction(params) {
   const { action, collection } = params;
   const condition = params.condition || params.where || null;
+  const db = getDb();
   const col = db.collection(collection);
 
   if (action === 'get') {

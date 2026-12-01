@@ -143,6 +143,10 @@
     }).catch(function (err) {
       if (timer) clearTimeout(timer);
       var m = (err && (err.name === 'AbortError' ? '请求超时' : err.message)) || '网络请求失败';
+      // 浏览器因跨域/网络拦截读不到响应时，典型为 TypeError: Failed to fetch
+      if (err && err.name === 'TypeError' && /failed to fetch/i.test(String(m))) {
+        m = '云端响应被浏览器拦截（跨域或云函数异常）：请确认云函数已部署且响应带 Access-Control-Allow-Origin（' + m + '）';
+      }
       console.warn('[CloudBase] fetch 失败:', m);
       return { success: false, message: m, _httpOk: false };
     });
