@@ -4632,11 +4632,11 @@
     var status = (typeof XIUXIAN_ONLINE !== 'undefined') ? XIUXIAN_ONLINE.getStatus() : { enabled: false };
     if (els.leaderboardStatus) {
       if (status.enabled) {
-        els.leaderboardStatus.innerHTML = '🔗 CloudBase 已连接 · 本机 <code>' + (status.playerId || '').slice(0, 8) +
-          '</code>… · 上次上传 ' + (status.lastUploadAgoSec >= 0 ? status.lastUploadAgoSec + 's 前' : '尚未上传') +
-          (status.authMode === 'http' ? '<br>已通过 HTTP 网关（免鉴权）直连云函数 gameServer' : '');
+        els.leaderboardStatus.innerHTML = '🔗 联机后端已连接 · 道号 <code>' + (status.nickname || '').slice(0, 12) +
+          '</code> · 上次上传 ' + (status.lastUploadAgoSec >= 0 ? status.lastUploadAgoSec + 's 前' : '尚未上传') +
+          '<br>后端：Trae 免费 FunctionWeb（重启会清空数据）';
       } else {
-        els.leaderboardStatus.innerHTML = '⚠️ 未启用联网 · 打开 <b>cloudbase-config.js</b>，确认 <code>apiUrl</code> 正确并把 <code>CLOUDBASE_ENABLED</code> 改为 <code>true</code>';
+        els.leaderboardStatus.innerHTML = '⚠️ 联机后端暂不可用 · 请稍后刷新页面重试';
       }
     }
     if (els.leaderboardNickInput && typeof XIUXIAN_ONLINE !== 'undefined') {
@@ -4679,7 +4679,7 @@
     if (!box) return;
     box.innerHTML = '<div class="leaderboard-loading">⏳ 拉取中……</div>';
     if (typeof XIUXIAN_ONLINE === 'undefined' || !XIUXIAN_ONLINE.isEnabled()) {
-      box.innerHTML = '<div class="leaderboard-empty">联网未启用。请在 <b>cloudbase-config.js</b> 中填写正确的 <code>apiUrl</code> 并开启 <code>CLOUDBASE_ENABLED</code>。</div>';
+      box.innerHTML = '<div class="leaderboard-empty">联机后端暂不可用，请稍后刷新页面重试。</div>';
       if (els.leaderboardMine) { els.leaderboardMine.hidden = true; els.leaderboardMine.style.display = 'none'; }
       return;
     }

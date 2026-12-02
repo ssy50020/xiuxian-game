@@ -1,0 +1,12 @@
+{
+  "name": "xiuxian-backend",
+  "version": "1.0.0",
+  "description": "修仙放置游戏联机后端（零依赖，Node.js 20）",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

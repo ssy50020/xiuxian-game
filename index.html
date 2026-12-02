@@ -821,11 +821,8 @@
     </div>
   </div>
 
-  <!-- 腾讯云 CloudBase JS SDK（官方 CDN）-->
-  <!-- 联机改为原生 fetch 调用 HTTP 网关，不再加载 CloudBase SDK -->
-
-  <script src="./cloudbase-config.js"></script>
-  <script src="./cloudbase-online.js"></script>
+  <!-- 联机后端客户端：原生 fetch 直连 Trae FunctionWeb（不再需要 CloudBase SDK）-->
+  <script src="./xiuxian-api.js"></script>
   <script src="./auth.js"></script>
   <script src="./config.js"></script>
   <script src="./main.js"></script>
